@@ -1,4 +1,32 @@
-RUVdist.prep <- function(spatial_dat,fish_dat,vid_name,species,site,cam_height,height_scaler,nframes,object_id_per_species = TRUE){
+library(dplyr)
+library(Distance)
+
+
+WA_dat = read.csv("data/WA_3DPoints.csv")
+
+#data prep
+#create unique species and site labels
+WA_dat = WA_dat %>% mutate(
+  Family_Genus_Species = paste(Family,Genus,Species,sep="_"),
+  site_habitat = substr(OpCode,1,3)
+)
+
+WA_dat_spatial = WA_dat[WA_dat$Species 
+                        %in% c("UPPER","LOWER","BOTTOM", "LEFT", "RIGHT"),]
+WA_dat_fish =  WA_dat[!(WA_dat$Species 
+                        %in% c("UPPER","LOWER","BOTTOM", "LEFT", "RIGHT")),]
+
+
+spatial_dat = WA_dat_spatial
+fish_dat = WA_dat_fish
+vid_name = "OpCode"
+species = "Family_Genus_Species"
+site = "site_habitat"
+cam_height = 350
+height_scaler = 1.1
+nframes = 40
+object_id_per_species = TRUE
+
 
 # Function to calculate the plane equation coefficients
 calculate_plane <- function(p1, p2, p3) {
@@ -92,9 +120,13 @@ vid_names = unique(spatial_dat[[vid_name]])
 
 #loop through each video, calculating plane equation, distance on plane, theta, gamma and height.
 for(j in (1:length(vid_names))){
-  
+
+j=1  
+    
   dat_fish_temp = fish_dat %>% filter(fish_dat[[vid_name]] == vid_names[j])
   dat_spatial_temp = spatial_dat %>% filter(spatial_dat[[vid_name]] == vid_names[j])
+  
+  
   
   # ground points
   p1 <- unlist(c(0, 0, -cam_height))
@@ -113,14 +145,17 @@ for(j in (1:length(vid_names))){
   dat_fish_temp$plane_dist = NA
   dat_fish_temp$original_dist = NA
   
-
-  #find vertical angle gamma (proper way)
+  
+  #find vertical angle gamma
   
   #reference point 
   top_point <- dat_spatial_temp %>% filter(Species == "UPPER") %>% dplyr::select(X,Z,Y)
   
   
-  if(dim(top_point)[1]==1){
+  if(dim(top_point)[1]>1){
+    warning("Warning, multiple upper limits provided, taking first one for this video.")
+    top_point <- dat_spatial_temp %>% filter(row_number() == 1)
+  }else if(dim(top_point)[1]>=1){
     #projected point
     #find distance of point to plane
     height_temp <- dist_point_onto_plane(top_point, plane_coefficients)/1000
@@ -135,13 +170,13 @@ for(j in (1:length(vid_names))){
     
     
     dat_fish_temp$gamma = unlist(gamma_angle)
-    
   }else{
     dat_fish_temp$gamma = NA
-    }
+    warning("Warning no upper point provided so giving no gamma value for this video")
+  }
   
   
-  #find horizontal angle theta
+  #find horizontal angle theta and intersection point
   
   #reference point 
   left_point <- dat_spatial_temp %>% filter(Species == "LEFT") %>% dplyr::select(X,Z,Y)
@@ -154,7 +189,6 @@ for(j in (1:length(vid_names))){
     
     #horizontal angle 
     theta_angle <- calculate_angle(unlist(projected_point_left), p1, unlist(projected_point_right))
-    theta_angle
     
     dat_fish_temp$theta = theta_angle
   }else{
@@ -235,8 +269,8 @@ fish_dat_final$distance = fish_dat_final$plane_dist
 
 
 distance_dat = data.frame(Region.Label=fish_dat_final[[site]],Area=0,
-                             Sample.Label=fish_dat_final[[vid_name]],distance=fish_dat_final$distance,
-                             Effort=nframes,species=fish_dat_final[[species]],object=as.factor(1:length(fish_dat_final[[vid_name]])),
+                          Sample.Label=fish_dat_final[[vid_name]],distance=fish_dat_final$distance,
+                          Effort=nframes,species=fish_dat_final[[species]],object=as.factor(1:length(fish_dat_final[[vid_name]])),
                           left_trunc=fish_dat_final$left_trunc_gamma_min,theta=fish_dat_final$theta)
 
 
@@ -250,19 +284,19 @@ species_list = fish_dat %>%
 distance_data_final = data.frame()
 
 for (j in 1:length(species_list[[1]])){
-
+  
   distance_data_temp = distance_dat %>% filter(species == species_list[[1]][j])
-
+  
   if(dim(distance_data_temp)[1]>0){
-
+    
     if(object_id_per_species){
       distance_data_temp$object = 1:dim(distance_data_temp)[1]
     }
-
+    
     for (i in 1:dim(video_codes)[1]){
       #condition to only add in NAs for videos where the fish was observed at other videos in that site
       if(distance_data_temp %>% filter(Region.Label==video_codes[[site]][i]) %>% nrow()>0){
-
+        
         if((video_codes[[vid_name]][i] %in% distance_data_temp$Sample.Label)==FALSE){
           dist_dat_empty = data.frame(Region.Label=video_codes[[site]][i],Area=0,
                                       Sample.Label=video_codes[[vid_name]][i],distance=NA,
@@ -278,15 +312,4 @@ for (j in 1:length(species_list[[1]])){
 
 
 
-return(distance_data_final)
-}
-
-
-#update1: Fix lower angle equivalence
-#update2: Code to handle the base of the camera stand not being on the plane equation
-
-
-
-
-
-
+table(distance_data_final$species)
